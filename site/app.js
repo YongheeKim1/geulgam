@@ -437,8 +437,9 @@ function redraw() {
 }
 function route() {
   if (!signedIn()) return drawWelcome();
-  if (inviteInAddress()) return location.replace('#/');
   if (!state) return show('listing', h('p', { class: 'soft empty' }, '불러오는 중'));
+  // 로그인이 풀린 기록만 남은 사람은 초대 링크로 가입할 수 있어야 하므로, 로그인을 확인한 뒤에만 옮긴다.
+  if (inviteInAddress()) return location.replace('#/');
   draw();
   scrollTo(0, 0);
 }
