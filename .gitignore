@@ -1,0 +1,8 @@
+node_modules/
+data/
+dist/
+docs/
+.claude/
+.env
+supabase/.temp/
+supabase/.branches/

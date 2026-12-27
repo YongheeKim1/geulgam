@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>글감</title>
+<meta name="description" content="사진에 감정을 적어 올리면 내 PC의 어사이드가 블로그 글로 써요.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131417" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="글감">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header id="top" hidden>
+  <a class="brand" href="#/"><mark>글감</mark></a>
+  <nav id="tabs" aria-label="메뉴">
+    <a href="#/" data-tab="feed">내 글</a>
+    <a href="#/new" data-tab="new">글감 올리기</a>
+    <a href="#/pc" data-tab="pc"><span class="dot" id="dot"></span>내 PC</a>
+  </nav>
+</header>
+<p id="notice" role="alert" hidden></p>
+<main id="view" tabindex="-1"></main>
+<div id="toast" role="status"></div>
+<noscript>이 웹사이트는 자바스크립트를 켜야 쓸 수 있어요.</noscript>
+</body>
+</html>

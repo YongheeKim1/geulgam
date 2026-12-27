@@ -1,0 +1,5 @@
+project_id = "geulgam"
+
+# 회원과 PC의 열쇠는 app.js가 직접 확인한다.
+[functions.api]
+verify_jwt = false
