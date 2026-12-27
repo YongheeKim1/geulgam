@@ -11,7 +11,8 @@ const siteOrigins = (Deno.env.get('SITE_ORIGINS') ?? '').split(',').filter(Boole
 
 let ready: ReturnType<typeof createApi> | undefined;
 Deno.serve(async (req) => {
-  ready ??= createApi({ db, siteOrigins, ownerCode: Deno.env.get('OWNER_CODE') });
+  // 켜 둔 PC가 요청 횟수를 많이 쓰지 않게 한 번 물어보면 50초까지 기다린다. 온라인 판정은 그보다 길어야 한다.
+  ready ??= createApi({ db, siteOrigins, ownerCode: Deno.env.get('OWNER_CODE'), pollWaitMs: 50_000, pollCheckMs: 1_500, onlineWindowMs: 75_000 });
   let api;
   try {
     api = await ready;
