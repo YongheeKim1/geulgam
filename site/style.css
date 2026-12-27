@@ -84,6 +84,7 @@ textarea { min-height: 112px; resize: vertical; }
 @keyframes pen { 0% { background-size: 0 100%; } 65%, 100% { background-size: 100% 100%; } }
 .empty { padding: 12vh 0 0; }
 .empty p { margin: 12px 0 24px; }
+h1 + .tip { margin-top: 20px; }
 .tip { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 24px; padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--sheet); font-size: 14px; }
 .tip .button { flex: none; }
 .tip button { flex: none; min-height: 44px; border: 0; }

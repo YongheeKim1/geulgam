@@ -22,7 +22,7 @@ export async function post(apiUrl, path, body, { token, signal } = {}) {
   return reply;
 }
 
-export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, rules, timeout, signal, log = console.log, heartbeatMs = 10_000, retryMs = 3_000 }) {
+export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, rules, shouldStop, timeout, signal, log = console.log, heartbeatMs = 10_000, retryMs = 3_000 }) {
   let connected = null;
 
   // 웹사이트가 잠시 꺼지거나 인터넷이 끊겨도 돌아올 때까지 다시 시도한다.
@@ -52,6 +52,7 @@ export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, ru
   };
 
   for (;;) {
+    if (await shouldStop?.()) return;
     const { job } = await send('/api/device/poll', { version: VERSION, rules: rules().name });
     if (!job) continue;
     log(job.kind === 'naver' ? `요청 ${job.id}번 글을 네이버에 ${job.mode === 'publish' ? '발행' : '임시저장'}하라고 맡겼어요.` : `요청 ${job.id}번을 어사이드에 맡겼어요.`);

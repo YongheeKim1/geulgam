@@ -8,7 +8,7 @@ import { startSite, tempDir } from '../testing/helpers.js';
 
 const FAKE = fileURLToPath(new URL('../testing/fake-aside.js', import.meta.url));
 
-function connect(t, { url, token, mode = 'ok' }) {
+function connect(t, { url, token, mode = 'ok', shouldStop }) {
   const logFile = join(tempDir(t), 'calls.log');
   const stop = new AbortController();
   const finished = runConnector({
@@ -18,6 +18,7 @@ function connect(t, { url, token, mode = 'ok' }) {
     token,
     aside: [process.execPath, FAKE],
     asideEnv: { ...process.env, FAKE_LOG: logFile, FAKE_MODE: mode },
+    shouldStop,
     heartbeatMs: 100,
     retryMs: 50,
     signal: stop.signal,
@@ -165,4 +166,15 @@ test('the connector stops and asks to connect again when its key is no longer va
   const site = await startSite(t);
   const { finished } = connect(t, { url: site.url, token: 'old-key' });
   await assert.rejects(finished, /다시 연결/);
+});
+
+test('the connector steps aside for a new version only between requests', async (t) => {
+  const site = await startSite(t);
+  let update = false;
+  const pc = connect(t, { url: site.url, token: await site.pair(), mode: 'slow', shouldStop: async () => update });
+  await site.send('질문');
+  await until(async () => (await site.state()).posts[0].status === 'running');
+  update = true;
+  await pc.finished;
+  assert.equal((await site.state()).posts[0].status, 'done');
 });

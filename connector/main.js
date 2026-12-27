@@ -7,10 +7,12 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { post, runConnector } from './client.js';
 import { loadRules } from './rules.js';
+import { newerProgram, programIn } from './update.js';
 
 const asideBin = process.env.ASIDE_BIN ?? join(process.env.LOCALAPPDATA ?? '', 'Aside', 'CLI', 'current', 'aside.exe');
 const dataDir = process.env.GEULGAM_DIR ?? join(homedir(), '.geulgam');
 const keyFile = join(dataDir, 'device.json');
+const UPDATE_CHECK_MS = Number(process.env.GEULGAM_UPDATE_MS ?? 10 * 60_000);
 
 // 두 개가 함께 돌면 같은 글감을 두 번 처리하므로 하나만 켜지게 한다.
 function lockOnce() {
@@ -18,7 +20,7 @@ function lockOnce() {
   return new Promise((resolve, reject) => {
     const lock = createServer().unref();
     lock.on('error', () => reject(new Error('연결 프로그램이 이미 켜져 있어요.')));
-    lock.listen(`\\\\.\\pipe\\geulgam-${id}`, resolve);
+    lock.listen(`\\\\.\\pipe\\geulgam-${id}`, () => resolve(lock));
   });
 }
 
@@ -46,15 +48,39 @@ async function pair(code) {
   return token;
 }
 
+// 지금 도는 프로그램. 스스로 바뀐 뒤에는 파일이 아니라 바뀐 내용이 기준이다.
+function currentProgram() {
+  if (globalThis.geulgamProgram) return globalThis.geulgamProgram;
+  try { return programIn(readFileSync(process.env.SELF, 'utf8')); } catch { return null; }
+}
+
 async function main() {
-  await lockOnce();
+  const lock = await lockOnce();
+  const current = currentProgram();
+  let next = null;
+  let checkedAt = 0;
+  const findUpdate = async () => {
+    if (!current || Date.now() - checkedAt < UPDATE_CHECK_MS) return false;
+    checkedAt = Date.now();
+    next = await newerProgram({ siteUrl: SITE_URL, current });
+    return Boolean(next);
+  };
+  const switchToNext = async () => {
+    console.log('새 버전으로 바꿔서 이어 할게요.\n');
+    await new Promise((resolve) => lock.close(resolve));
+    globalThis.geulgamProgram = next;
+    new Function('require', next)(require);
+  };
+  if (await findUpdate()) return switchToNext();
   console.log(`글감 연결 프로그램\n${SITE_URL}\n이 창을 켜 두면 올린 글감을 어사이드가 써요.\n`);
   let code = process.argv.at(-1).match(/^[A-Za-z0-9]{8}$/)?.[0];
   for (;;) {
     try {
       const token = (!code && savedToken()) || (await pair(code ?? (await askCode())));
+      if (code) process.argv.pop(); // 한 번 쓴 코드는 새 버전으로 바뀐 뒤에 다시 쓰지 않는다
       code = undefined;
-      await runConnector({ apiUrl: API_URL, siteUrl: SITE_URL, token, aside: [asideBin], rules: () => loadRules({ home: homedir(), dataDir }) });
+      await runConnector({ apiUrl: API_URL, siteUrl: SITE_URL, token, aside: [asideBin], rules: () => loadRules({ home: homedir(), dataDir }), shouldStop: findUpdate });
+      return switchToNext();
     } catch (error) {
       if (error.status === 401) rmSync(keyFile, { force: true });
       if (!error.status || !process.stdin.isTTY) throw error;

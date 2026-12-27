@@ -144,6 +144,11 @@ function naverPanel({ id, naver }) {
         h('a', { class: 'button', href: 'https://blog.naver.com/GoBlogWrite.naver', target: '_blank', rel: 'noopener noreferrer' }, '네이버 글쓰기 열기')]);
 }
 
+// 옛 연결 프로그램은 글만 쓸 줄 안다. 글감을 올리기 전에 알 수 있게 어디서나 보여준다.
+const connectorFile = (label) => h('a', { class: 'button main', href: 'download/geulgam-connector.cmd', download: 'geulgam-connector.cmd' }, label);
+const outdatedTip = () => state.device?.outdated && h('div', { class: 'tip' },
+  h('span', {}, h('strong', {}, '지금은 글만 쓰고 네이버에는 못 올려요. '), 'PC에서 켜 둔 연결 프로그램 창을 닫고, 새 파일을 받아 열어 주세요. 코드는 다시 넣지 않아도 돼요.'), connectorFile('받기'));
+
 function drawFeed() {
   if (!state.posts.length) {
     show('listing', h('section', { class: 'empty' },
@@ -153,6 +158,7 @@ function drawFeed() {
     return;
   }
   show('listing',
+    outdatedTip(),
     installPrompt && !localStorage.getItem('geulgam.no-install') && h('div', { class: 'tip' }, '홈 화면에 두고 앱처럼 쓸 수 있어요.', h('span', {}, h('button', { onclick: install }, '설치'), h('button', { 'aria-label': '안내 닫기', onclick: () => { localStorage.setItem('geulgam.no-install', '1'); redraw(); } }, '닫기'))),
     h('div', { class: 'feed' }, state.posts.map((post) => {
       const article = post.answer === null ? null : parseArticle(post.answer, post.photos.length);
@@ -348,7 +354,7 @@ function drawNew() {
   h('div', { class: 'bottom' }, submit));
 
   drawShots();
-  show('writing', h('a', { class: 'back', href: '#/' }, '← 내 글'), h('h1', {}, '새 글감'), form);
+  show('writing', h('a', { class: 'back', href: '#/' }, '← 내 글'), h('h1', {}, '새 글감'), outdatedTip(), form);
 }
 
 /* 초대: 주인에게만 보인다 */
@@ -393,7 +399,7 @@ function drawPc() {
     h('section', { class: 'panel' },
       device
         ? [h('h2', {}, device.name, ' ', h('mark', { class: device.online ? '' : 'pen-d' }, device.online ? '온라인' : '오프라인')),
-          device.outdated && h('div', { class: 'tip' }, h('span', {}, h('strong', {}, '연결 프로그램을 새로 받아 주세요. '), '켜 둔 창을 닫고 새 파일을 열면 돼요. 코드는 다시 넣지 않아도 돼요.'), h('a', { class: 'button main', href: 'download/geulgam-connector.cmd', download: 'geulgam-connector.cmd' }, '받기')),
+          outdatedTip(),
           device.rules && h('p', { class: 'soft' }, '글쓰기 규칙: ', h('strong', {}, device.rules)),
           h('p', { class: 'soft' }, device.online ? '글감을 올리면 바로 쓰기 시작해요.' : 'PC에서 연결 프로그램을 켜면 자동으로 다시 연결돼요. 그동안 올린 글감은 기다려요.'),
           h('details', {}, h('summary', { class: 'soft' }, '다른 PC 연결하기'), h('div', { class: 'field' }, guide)),
