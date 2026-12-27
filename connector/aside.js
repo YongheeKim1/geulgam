@@ -30,7 +30,15 @@ export function writePrompt(job, { siteUrl, rules }) {
   ].join('\n\n');
 }
 
-export function naverPrompt(job, { apiUrl }) {
+// 규칙 파일에서 소제목의 모양을 정한 줄만 뽑는다. 말투나 발행 규칙까지 넘기면 올리는 단계에서 글을 고치거나 되묻게 된다.
+function headingLook(text) {
+  const lines = text.split(/\r?\n/).filter((line) => !/^\s*[|#]/.test(line) && /소제목|글자 크기/.test(line) && /크기|굵|색|띈|띄/.test(line))
+    .map((line) => line.replace(/^\s*(?:[-*]|\d+\.)\s*/, '').trim().replace(/\.$/, ''));
+  return (lines.some((line) => line.includes('크기')) ? lines : ['글자 크기 24, 굵게', ...lines]).join(' / ');
+}
+
+export function naverPrompt(job, { apiUrl, rules }) {
+  const headings = job.article.match(/^## /gm)?.length ?? 0;
   const publish = job.mode === 'publish';
   const photos = Array.from({ length: job.photoCount }, (_, i) => `[사진 ${i + 1}] ${apiUrl}/api/view/${job.viewKey}/${i + 1}`);
   return [
@@ -40,11 +48,13 @@ export function naverPrompt(job, { apiUrl }) {
       '1. https://blog.naver.com/GoBlogWrite.naver 를 여세요. 로그인되어 있지 않으면 로그인하지 말고 바로 멈춘 뒤 실패로 답하세요.',
       ...(publish ? ['   쓰기 전에 블로그 글 목록을 보고, 같은 제목의 글이 이미 공개되어 있으면 또 올리지 말고 그 글 주소로 완료라고 답하세요.'] : []),
       '2. "작성 중인 글이 있습니다" 창이 뜨면 "취소"를 눌러 새 글로 시작하세요. 이미 저장된 다른 글은 건드리지 마세요.',
-      '3. 첫 줄은 제목 칸에 넣으세요. 나머지는 본문에 순서와 줄바꿈 그대로 넣으세요. "## "로 시작하는 줄은 ## 를 빼고 소제목이나 굵은 글씨로 넣으세요. 문장은 고치지 마세요.',
+      '3. 첫 줄은 제목 칸에 넣으세요. 나머지는 본문에 순서와 줄바꿈 그대로 넣으세요. 문장은 고치지 마세요.',
+      ...(headings ? [`   "## "로 시작하는 줄은 소제목입니다. ## 를 빼고 이 모양으로 넣으세요: ${headingLook(rules.text)}. 나머지 본문에는 이 모양을 넣지 마세요.`] : []),
       ...(photos.length
         ? [`4. [사진 N]이라고 적힌 자리마다 그 번호의 사진 파일을 올리세요. 사진은 REPL의 fetch로 아래 주소에서 받아 이 작업 폴더의 tmp에 저장하고, 편집기의 사진 올리기에 그 파일을 넣으면 됩니다. [사진 N]이라는 글자는 남기지 마세요. 개별 사진으로 넣고, 사진 ${photos.length}장이 모두 올라가 보이는지 확인하세요.\n${photos.join('\n')}`]
         : ['4. 사진은 없습니다.']),
       '5. 해시태그는 본문 맨 끝에 한 줄로 넣으세요.',
+      ...(headings ? [`   그다음 편집기 화면에서 소제목 ${headings}개의 글자 크기, 굵기, 색이 본문과 실제로 다른지 하나씩 확인하고, 본문과 같은 것이 있으면 다시 적용하세요.`] : []),
       publish
         ? '6. 발행 창에서 블로그에 있는 카테고리 중 글에 가장 맞는 것을 고르고, 나머지 설정은 그대로 둔 채 발행하세요. 브라우저 창 크기가 바뀌면 단추 자리도 옮겨지니, 전에 본 좌표가 아니라 누르기 직전에 찾은 발행 단추를 누르세요. 눌러도 발행 창이 그대로면 블로그 글 목록을 새로 열어 이 글이 올라갔는지 보고, 없을 때만 다시 누르세요. 세 번 눌러도 안 되면 임시저장하고 실패로 답하세요. 발행된 글을 열어 제목과 사진이 보이는지 확인하세요.'
         : '6. 위쪽의 "저장"을 눌러 임시저장하고, 저장됐다는 표시를 확인하세요. 발행 단추는 누르지 마세요.',

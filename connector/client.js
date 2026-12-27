@@ -45,7 +45,7 @@ export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, ru
 
   const ask = (prompt, title) => askAside(prompt, { aside, env: asideEnv, title, timeout, signal, log });
   const work = async (job) => {
-    if (job.kind === 'naver') return readNaverResult(await ask(naverPrompt(job, { apiUrl }), '블로그 글 네이버에 올리기'));
+    if (job.kind === 'naver') return readNaverResult(await ask(naverPrompt(job, { apiUrl, rules: rules() }), '블로그 글 네이버에 올리기'));
     const mine = rules();
     log(`글쓰기 규칙: ${mine.name}${mine.isDefault ? ' (내 규칙 파일이 없어 기본 규칙을 써요)' : ''}`);
     return { answer: await ask(writePrompt(job, { siteUrl, rules: mine }), '블로그 글쓰기') };

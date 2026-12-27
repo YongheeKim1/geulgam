@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { naverPrompt } from '../connector/aside.js';
 import { runConnector } from '../connector/client.js';
 import { startSite, tempDir } from '../testing/helpers.js';
 
@@ -14,7 +15,7 @@ function connect(t, { url, token, mode = 'ok', shouldStop }) {
   const finished = runConnector({
     apiUrl: url,
     siteUrl: 'https://blog.example/my-blog',
-    rules: () => ({ name: '나의_블로그_글쓰기.md', text: '끝은 사람 이야기로', isDefault: false }),
+    rules: () => ({ name: '나의_블로그_글쓰기.md', text: '끝은 사람 이야기로\n- 소제목은 글자 크기 20, 파란색', isDefault: false }),
     token,
     aside: [process.execPath, FAKE],
     asideEnv: { ...process.env, FAKE_LOG: logFile, FAKE_MODE: mode },
@@ -107,6 +108,23 @@ test('a missed publish click may be repeated, but only after checking the post i
   assert.doesNotMatch(prompt, /한 번만 누르세요/);
   assert.match(prompt, /없을 때만 다시 누르세요/);
   assert.match(prompt, /같은 제목의 글이 이미 공개되어 있으면/);
+});
+
+test('the writing rules on this PC decide how subheadings look in Naver', async (t) => {
+  const site = await startSite(t);
+  const pc = connect(t, { url: site.url, token: await site.pair(), mode: 'headings' });
+  await site.send('카페', [], { naver: 'draft' });
+  await finishedNaver(site);
+  assert.match(pc.calls()[1].at(-1), /글자 크기 20, 파란색/);
+});
+
+test('subheadings in Naver get the look from the writing rules, and are checked after saving', () => {
+  const job = { mode: 'draft', photoCount: 0, article: '제목\n\n## 하는 일\n본문' };
+  const mine = naverPrompt(job, { apiUrl: 'https://x.test', rules: { text: '- 소제목은 짧은 명사형으로 쓴다.\n   - 글자 크기 24, 굵게, 초록색(#00a84b)\n- 초안을 보여주고 확인한 뒤에만 발행한다.\n| 책 서평 | 소제목으로 정리 |' } });
+  assert.match(mine, /글자 크기 24, 굵게, 초록색\(#00a84b\)/);
+  assert.doesNotMatch(mine, /확인한 뒤에만 발행|책 서평/);
+  assert.match(mine, /소제목 1개/);
+  assert.match(naverPrompt(job, { apiUrl: 'https://x.test', rules: { text: '존댓말로 쓴다.' } }), /글자 크기 24, 굵게/);
 });
 
 test('saving a draft says nothing about publishing again', async (t) => {
