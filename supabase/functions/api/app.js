@@ -121,22 +121,30 @@ export async function createApi({
   }
 
   async function poll(req) {
-    const turn = await store.startPoll(bearer(req));
+    const about = await readJson(req);
+    const turn = await store.startPoll(bearer(req), { version: Number.isInteger(about.version) ? Math.min(about.version, 1000) : 1, rules: cleanText(about.rules, 100) || null });
     if (!turn) throw new HttpError(401, 'PC 연결이 끊겼어요. 다시 연결해 주세요.');
     const deadline = Date.now() + pollWaitMs;
     for (;;) {
       const { connected, current, hasWork } = await store.pollStatus(turn);
       if (!connected) throw new HttpError(401, 'PC 연결이 끊겼어요. 다시 연결해 주세요.');
+      const naver = current && hasWork ? await store.claimNextNaver(turn) : null;
+      if (naver) return { job: { kind: 'naver', ...naver } };
       const post = current && hasWork ? await store.claimNextPost(turn) : null;
       if (post) {
-        const { id, topic, direction, mood, photoCount, viewKey } = post;
+        const { id, topic, direction, mood, naver: naverMode, photoCount, viewKey } = post;
         const text = [`주제: ${topic}`, direction && `방향: ${direction}`, mood && `느낌: ${mood}`].filter(Boolean).join('\n');
-        return { job: { id, text, photoCount, viewKey } };
+        return { job: { kind: 'write', id, text, naver: naverMode, photoCount, viewKey } };
       }
       if (!current || Date.now() >= deadline) return { job: null };
       await new Promise((r) => setTimeout(r, pollCheckMs));
     }
   }
+
+  const naverMode = (value) => {
+    if (value !== 'draft' && value !== 'publish') throw new HttpError(400, '임시저장과 바로 발행 중에서 골라 주세요.');
+    return value;
+  };
 
   async function createPost(member, req) {
     const body = await readJson(req);
@@ -149,6 +157,7 @@ export async function createApi({
         topic,
         direction: cleanText(body.direction, 2000),
         mood: cleanText(body.mood, 200),
+        naver: body.naver === undefined ? null : naverMode(body.naver),
         feelings: photos.map((p) => cleanText(p?.feeling, 200)),
       }),
     };
@@ -191,6 +200,10 @@ export async function createApi({
     })],
     ['POST', /^\/api\/posts\/(\d{1,9})\/send$/, asMember(async (member, _req, _context, id) => orFail(await store.sendPost(member.id, id), 409, '사진이 아직 다 올라오지 않았어요.'))],
     ['POST', /^\/api\/posts\/(\d{1,9})\/retry$/, asMember(async (member, _req, _context, id) => orFail(await store.retryPost(member.id, id), 409, '다시 맡길 수 없는 글이에요.'))],
+    ['POST', /^\/api\/posts\/(\d{1,9})\/naver$/, asMember(async (member, req, _context, id) => {
+      const mode = naverMode((await readJson(req)).mode);
+      return orFail(await store.sendToNaver(member.id, id, mode), 409, '이미 네이버에 보냈거나 보낼 수 없는 글이에요.');
+    })],
     ['DELETE', /^\/api\/posts\/(\d{1,9})$/, asMember(async (member, _req, _context, id) => orFail(await store.deletePost(member.id, id), 404, '없는 글이에요.'))],
     ['GET', /^\/api\/view\/([\w-]{20,60})$/, async (_req, _context, viewKey) => {
       const photos = await store.viewPhotos(viewKey);
@@ -210,6 +223,13 @@ export async function createApi({
       const body = await readJson(req);
       const outcome = body.error === undefined ? { answer: String(body.answer ?? '') } : { error: cleanText(body.error, 500) };
       return orFail(await store.finishPost(memberId, id, outcome), 409, '이미 끝난 요청이에요.');
+    }],
+    ['POST', /^\/api\/device\/jobs\/(\d{1,9})\/naver$/, async (req, _context, id) => {
+      const { memberId } = await requireDevice(req);
+      const body = await readJson(req);
+      const url = /^https:\/\/(m\.)?blog\.naver\.com\/[\w./?=&%-]{1,300}$/.test(body.url) ? body.url : null;
+      const outcome = body.error === undefined ? { url } : { error: cleanText(body.error, 500) };
+      return orFail(await store.finishNaver(memberId, id, outcome), 409, '이미 끝난 요청이에요.');
     }],
   ];
 

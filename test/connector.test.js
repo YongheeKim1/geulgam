@@ -14,6 +14,7 @@ function connect(t, { url, token, mode = 'ok' }) {
   const finished = runConnector({
     apiUrl: url,
     siteUrl: 'https://blog.example/my-blog',
+    rules: () => ({ name: '나의_블로그_글쓰기.md', text: '끝은 사람 이야기로', isDefault: false }),
     token,
     aside: [process.execPath, FAKE],
     asideEnv: { ...process.env, FAKE_LOG: logFile, FAKE_MODE: mode },
@@ -58,6 +59,60 @@ test('Aside receives the request and the address of the photo page', async (t) =
   const prompt = pc.calls()[0].at(-1);
   assert.ok(prompt.includes('카페 "따옴표" & 줄\n바꿈'));
   assert.match(prompt, /https:\/\/blog\.example\/my-blog\/view\.html#[\w-]{20,}/);
+});
+
+const finishedNaver = (site) => until(async () => (await site.state()).posts.find((j) => ['done', 'failed'].includes(j.naver?.status)));
+
+test('Aside is given the person’s own writing rules', async (t) => {
+  const site = await startSite(t);
+  const pc = connect(t, { url: site.url, token: await site.pair() });
+  await site.send('카페');
+  await finishedJob(site);
+  assert.match(pc.calls()[0].at(-1), /나의_블로그_글쓰기\.md[\s\S]*끝은 사람 이야기로/);
+  assert.equal((await site.state()).device.rules, '나의_블로그_글쓰기.md');
+});
+
+test('the article and every photo file go to Aside for the Naver draft', async (t) => {
+  const site = await startSite(t);
+  const pc = connect(t, { url: site.url, token: await site.pair() });
+  await site.send('카페', ['설렘', '편안함'], { naver: 'draft' });
+  const { naver } = await finishedNaver(site);
+  assert.equal(naver.status, 'done');
+  assert.equal(naver.url, 'https://blog.naver.com/someone/123');
+  const prompt = pc.calls()[1].at(-1);
+  assert.match(prompt, /어사이드의 답/);
+  const { origin } = new URL(site.url);
+  for (const n of [1, 2]) assert.match(prompt, new RegExp(`${origin}/api/view/[\\w-]{20,}/${n}\\b`));
+  assert.match(prompt, /임시저장/);
+  assert.match(prompt, /발행 단추는 누르지 마세요/);
+});
+
+test('Aside is told to publish only when that was chosen', async (t) => {
+  const site = await startSite(t);
+  const pc = connect(t, { url: site.url, token: await site.pair() });
+  await site.send('카페', [], { naver: 'publish' });
+  await finishedNaver(site);
+  const prompt = pc.calls()[1].at(-1);
+  assert.doesNotMatch(prompt, /발행 단추는 누르지 마세요/);
+  assert.match(prompt, /바로 발행/);
+});
+
+test('the site shows why Naver did not work', async (t) => {
+  const site = await startSite(t);
+  connect(t, { url: site.url, token: await site.pair(), mode: 'no_login' });
+  await site.send('카페', [], { naver: 'draft' });
+  const { naver, answer } = await finishedNaver(site);
+  assert.equal(naver.error, '네이버 로그인이 필요해요.');
+  assert.equal(answer, '어사이드의 답');
+});
+
+test('an unclear reply about Naver is not reported as success', async (t) => {
+  const site = await startSite(t);
+  connect(t, { url: site.url, token: await site.pair(), mode: 'unclear' });
+  await site.send('카페', [], { naver: 'draft' });
+  const { naver } = await finishedNaver(site);
+  assert.equal(naver.status, 'failed');
+  assert.match(naver.error, /확인하지 못했어요/);
 });
 
 test('when Aside takes too long its task is stopped and the site shows why', async (t) => {

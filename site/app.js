@@ -18,7 +18,7 @@ function h(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
     if (value === undefined || value === false || value === null) continue;
-    if (key.startsWith('on') || key === 'value' || key === 'disabled') node[key] = value;
+    if (key.startsWith('on') || key === 'value' || key === 'disabled' || key === 'checked') node[key] = value;
     else node.setAttribute(key === 'class' ? 'class' : key, value === true ? '' : value);
   }
   node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
@@ -118,6 +118,32 @@ const waitingText = (post) => (post.status === 'running'
   ? (state.device?.online ? '어사이드가 쓰고 있어요' : 'PC 연결이 끊겼어요. 다시 켜면 이어서 써요')
   : (state.device?.online ? '어사이드에 전달하고 있어요' : 'PC를 켜면 쓰기 시작해요'));
 
+/* 네이버에 올리는 상태 */
+const isBusy = ({ status }) => status === 'waiting' || status === 'running';
+const naverWord = (mode) => (mode === 'publish' ? '발행' : '임시저장');
+function naverText({ mode, status }) {
+  if (status === 'done') return `네이버에 ${naverWord(mode)}했어요`;
+  if (status === 'failed') return `네이버에 ${naverWord(mode)}하지 못했어요`;
+  if (state.device?.outdated) return '연결 프로그램을 새로 받으면 네이버에 올려요';
+  if (!state.device?.online) return `PC를 켜면 네이버에 ${naverWord(mode)}해요`;
+  return `네이버에 ${naverWord(mode)}하고 있어요`;
+}
+function naverPanel({ id, naver }) {
+  const send = (mode, label, main) => h('button', { class: main ? 'main' : '', onclick: async (event) => {
+    if (mode === 'publish' && !confirm('네이버 블로그에 바로 공개할까요?')) return;
+    await busy(event.currentTarget, async () => { await post(`/api/posts/${id}/naver`, { mode }); await refresh(); keepFresh(); });
+  } }, label);
+  const choices = () => h('div', { class: 'pair' }, send('draft', '네이버에 임시저장', true), send('publish', '바로 발행'));
+  if (!naver) return h('section', { class: 'naver' }, h('p', {}, '이 글과 사진을 네이버 블로그로 보낼 수 있어요.'), choices());
+  if (isBusy(naver)) return h('section', { class: 'naver working' }, h('p', {}, h('mark', {}, naverText(naver))), state.device?.outdated && h('a', { href: '#/pc' }, '연결 프로그램 새로 받기'));
+  if (naver.status === 'failed') return h('section', { class: 'naver' }, h('p', { class: 'bad' }, `${naverText(naver)}. ${naver.error}`), choices());
+  return h('section', { class: 'naver' }, h('p', {}, h('strong', {}, naverText(naver))),
+    naver.mode === 'publish'
+      ? h('a', { class: 'button', href: naver.url ?? 'https://blog.naver.com/', target: '_blank', rel: 'noopener noreferrer' }, '발행된 글 보기')
+      : [h('p', { class: 'soft small' }, '네이버 글쓰기 화면 위쪽의 저장 목록에서 열어 확인하고 발행하세요.'),
+        h('a', { class: 'button', href: 'https://blog.naver.com/GoBlogWrite.naver', target: '_blank', rel: 'noopener noreferrer' }, '네이버 글쓰기 열기')]);
+}
+
 function drawFeed() {
   if (!state.posts.length) {
     show('listing', h('section', { class: 'empty' },
@@ -138,6 +164,7 @@ function drawFeed() {
         working && h('p', { class: 'excerpt working' }, h('mark', {}, waitingText(post))),
         post.status === 'failed' && h('p', { class: 'excerpt bad' }, '끝내지 못했어요. 눌러서 다시 맡길 수 있어요.'),
         excerpt && h('p', { class: 'excerpt' }, excerpt),
+        post.naver && h('p', { class: `small ${post.naver.status === 'failed' ? 'bad' : isBusy(post.naver) ? 'working' : 'soft'}` }, isBusy(post.naver) ? h('mark', {}, naverText(post.naver)) : naverText(post.naver)),
         h('p', { class: 'meta' }, dateOf(post.createdAt), [...new Set(post.photos.flatMap(wordsOf))].slice(0, 3).map(marked)));
     })));
 }
@@ -191,6 +218,7 @@ function drawPost(id) {
     h('article', { class: 'article' },
       h('h1', {}, title),
       h('p', { class: 'soft small' }, dateOf(saved.createdAt)),
+      naverPanel(saved),
       h('div', { class: 'body' },
         article.blocks.map((block) => (block.type === 'photo' ? figure(saved, block.n) : h(block.type === 'heading' ? 'h2' : 'p', {}, block.text))),
         article.tags.length > 0 && h('p', { class: 'tags' }, article.tags.join(' '))),
@@ -285,13 +313,18 @@ function drawNew() {
   const direction = h('textarea', { id: 'direction', maxlength: 2000, placeholder: '예: 조용히 작업하기 좋다는 점 위주로. 콘센트가 많고 주말엔 붐벼요.', oninput: () => keep({ direction: direction.value }) });
   direction.value = draft.direction ?? '';
   const submit = h('button', { class: 'main wide' }, '글쓰기 맡기기');
+  // 실수로 공개되지 않게, 새 글감은 언제나 임시저장이 골라진 채로 시작한다.
+  let naver = 'draft';
+  const naverChoice = (value, title, note) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name: 'naver', value, checked: value === naver, onchange: () => { naver = value; } }),
+    h('span', {}, h('strong', {}, title), h('span', { class: 'soft small' }, note)));
 
   const form = h('form', { onsubmit: async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
     await busy(submit, async () => {
       try {
-        const { id } = await post('/api/posts', { topic: topic.value, direction: direction.value, mood: draft.mood ?? '', photos: picked.map(({ feeling }) => ({ feeling })) });
+        const { id } = await post('/api/posts', { topic: topic.value, direction: direction.value, mood: draft.mood ?? '', naver, photos: picked.map(({ feeling }) => ({ feeling })) });
         for (const [i, { blob }] of picked.entries()) {
           submit.textContent = `사진 올리는 중 ${i + 1}/${picked.length}`;
           await putBytes(`/api/posts/${id}/photos/${i + 1}`, blob);
@@ -309,6 +342,9 @@ function drawNew() {
   h('div', { class: 'field' }, h('label', { for: 'topic' }, '무엇에 대한 글인가요?'), topic),
   h('div', { class: 'field' }, h('label', { for: 'direction' }, '어떤 방향으로 쓸까요? ', h('span', { class: 'soft small' }, '안 적어도 돼요')), direction),
   h('div', { class: 'field' }, h('p', { class: 'label' }, '전체 느낌'), wordPicker({ words: MOODS, value: draft.mood ?? '', label: '전체 느낌', placeholder: '직접 적어도 돼요', onchange: (mood) => keep({ mood }) })),
+  h('fieldset', { class: 'field' }, h('legend', { class: 'label' }, '다 쓰면 네이버 블로그에'),
+    naverChoice('draft', '임시저장', '네이버에서 확인한 뒤 직접 발행해요.'),
+    naverChoice('publish', '바로 발행', '확인하지 않고 바로 공개돼요.')),
   h('div', { class: 'bottom' }, submit));
 
   drawShots();
@@ -357,6 +393,8 @@ function drawPc() {
     h('section', { class: 'panel' },
       device
         ? [h('h2', {}, device.name, ' ', h('mark', { class: device.online ? '' : 'pen-d' }, device.online ? '온라인' : '오프라인')),
+          device.outdated && h('div', { class: 'tip' }, h('span', {}, h('strong', {}, '연결 프로그램을 새로 받아 주세요. '), '켜 둔 창을 닫고 새 파일을 열면 돼요. 코드는 다시 넣지 않아도 돼요.'), h('a', { class: 'button main', href: 'download/geulgam-connector.cmd', download: 'geulgam-connector.cmd' }, '받기')),
+          device.rules && h('p', { class: 'soft' }, '글쓰기 규칙: ', h('strong', {}, device.rules)),
           h('p', { class: 'soft' }, device.online ? '글감을 올리면 바로 쓰기 시작해요.' : 'PC에서 연결 프로그램을 켜면 자동으로 다시 연결돼요. 그동안 올린 글감은 기다려요.'),
           h('details', {}, h('summary', { class: 'soft' }, '다른 PC 연결하기'), h('div', { class: 'field' }, guide)),
           h('button', { class: 'text-button', onclick: async (event) => { if (confirm('이 PC의 연결을 끊을까요? 다시 쓰려면 새 코드가 필요해요.')) await busy(event.currentTarget, async () => { await post('/api/disconnect-pc'); await refresh(); }); } }, 'PC 연결 끊기')]
@@ -421,6 +459,8 @@ async function refresh() {
   }
   $('dot').className = state.device?.online ? 'dot on' : 'dot';
   if (before && state.posts.some((now) => now.status === 'done' && before.posts.some((old) => old.id === now.id && old.status !== 'done'))) toast('글이 도착했어요.');
+  const arrived = before && state.posts.find((now) => now.naver?.status === 'done' && before.posts.some((old) => old.id === now.id && old.naver?.status !== 'done'));
+  if (arrived) toast(`${naverText(arrived.naver)}.`);
   const snapshot = JSON.stringify(state);
   if (snapshot === drawn) return;
   drawn = snapshot;
@@ -433,7 +473,7 @@ async function keepFresh() {
   clearTimeout(timer);
   if (document.hidden) return;
   await refresh();
-  const active = location.hash === '#/pc' ? !state?.device?.online : state?.posts.some((item) => item.status === 'waiting' || item.status === 'running');
+  const active = location.hash === '#/pc' ? !state?.device?.online : state?.posts.some((item) => isBusy(item) || (item.naver && isBusy(item.naver)));
   clearTimeout(timer);
   timer = setTimeout(keepFresh, active ? 2500 : 20_000);
 }

@@ -6,6 +6,7 @@ import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { post, runConnector } from './client.js';
+import { loadRules } from './rules.js';
 
 const asideBin = process.env.ASIDE_BIN ?? join(process.env.LOCALAPPDATA ?? '', 'Aside', 'CLI', 'current', 'aside.exe');
 const dataDir = process.env.GEULGAM_DIR ?? join(homedir(), '.geulgam');
@@ -53,7 +54,7 @@ async function main() {
     try {
       const token = (!code && savedToken()) || (await pair(code ?? (await askCode())));
       code = undefined;
-      await runConnector({ apiUrl: API_URL, siteUrl: SITE_URL, token, aside: [asideBin] });
+      await runConnector({ apiUrl: API_URL, siteUrl: SITE_URL, token, aside: [asideBin], rules: () => loadRules({ home: homedir(), dataDir }) });
     } catch (error) {
       if (error.status === 401) rmSync(keyFile, { force: true });
       if (!error.status || !process.stdin.isTTY) throw error;

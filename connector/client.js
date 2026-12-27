@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { askAside, buildPrompt } from './aside.js';
+import { askAside, naverPrompt, readNaverResult, writePrompt } from './aside.js';
+
+const VERSION = 2; // 서버가 이 숫자를 보고 네이버 작업을 맡겨도 되는지 안다
 
 class Refused extends Error {
   constructor(status, message) {
@@ -20,7 +22,7 @@ export async function post(apiUrl, path, body, { token, signal } = {}) {
   return reply;
 }
 
-export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, timeout, signal, log = console.log, heartbeatMs = 10_000, retryMs = 3_000 }) {
+export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, rules, timeout, signal, log = console.log, heartbeatMs = 10_000, retryMs = 3_000 }) {
   let connected = null;
 
   // 웹사이트가 잠시 꺼지거나 인터넷이 끊겨도 돌아올 때까지 다시 시도한다.
@@ -41,14 +43,22 @@ export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, ti
     }
   };
 
+  const ask = (prompt, title) => askAside(prompt, { aside, env: asideEnv, title, timeout, signal, log });
+  const work = async (job) => {
+    if (job.kind === 'naver') return readNaverResult(await ask(naverPrompt(job, { apiUrl }), '블로그 글 네이버에 올리기'));
+    const mine = rules();
+    log(`글쓰기 규칙: ${mine.name}${mine.isDefault ? ' (내 규칙 파일이 없어 기본 규칙을 써요)' : ''}`);
+    return { answer: await ask(writePrompt(job, { siteUrl, rules: mine }), '블로그 글쓰기') };
+  };
+
   for (;;) {
-    const { job } = await send('/api/device/poll', {});
+    const { job } = await send('/api/device/poll', { version: VERSION, rules: rules().name });
     if (!job) continue;
-    log(`요청 ${job.id}번을 어사이드에 맡겼어요.`);
+    log(job.kind === 'naver' ? `요청 ${job.id}번 글을 네이버에 ${job.mode === 'publish' ? '발행' : '임시저장'}하라고 맡겼어요.` : `요청 ${job.id}번을 어사이드에 맡겼어요.`);
     const heartbeat = setInterval(() => post(apiUrl, '/api/device/heartbeat', {}, { token, signal }).catch(() => {}), heartbeatMs);
     let result;
     try {
-      result = { answer: await askAside(buildPrompt(job, siteUrl), { aside, env: asideEnv, timeout, signal, log }) };
+      result = await work(job);
     } catch (error) {
       if (signal?.aborted) throw error;
       result = { error: error.message };
@@ -56,8 +66,8 @@ export async function runConnector({ apiUrl, siteUrl, token, aside, asideEnv, ti
       clearInterval(heartbeat);
     }
     try {
-      await send(`/api/device/jobs/${job.id}/result`, result);
-      log(result.error ? `요청 ${job.id}번 실패: ${result.error}` : `요청 ${job.id}번 답을 웹사이트에 보냈어요.`);
+      await send(`/api/device/jobs/${job.id}/${job.kind === 'naver' ? 'naver' : 'result'}`, result);
+      log(result.error ? `요청 ${job.id}번 실패: ${result.error}` : `요청 ${job.id}번을 끝냈어요.`);
     } catch (error) {
       if (!(error instanceof Refused) || error.status !== 409) throw error;
       log(`요청 ${job.id}번은 이미 끝난 요청이라 답을 버렸어요.`);

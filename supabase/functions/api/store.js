@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const MAX_ATTEMPTS = 2;
+const CONNECTOR_VERSION = 2; // 네이버에 올릴 줄 아는 연결 프로그램
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const newKey = () => randomBytes(32).toString('base64url');
 
@@ -43,6 +44,11 @@ const MIGRATIONS = [
    CREATE UNIQUE INDEX only_one_owner ON app.members (is_owner) WHERE is_owner;
    CREATE TABLE app.invites (code_hash text PRIMARY KEY, expires_at timestamptz NOT NULL);
    ALTER TABLE app.invites ENABLE ROW LEVEL SECURITY;`,
+  // 다 쓴 글을 네이버 블로그에 임시저장(draft)하거나 발행(publish)한다. naver_mode가 비어 있으면 글만 쓴다.
+  `ALTER TABLE app.posts ADD COLUMN naver_mode text CHECK (naver_mode IN ('draft', 'publish')),
+     ADD COLUMN naver_status text CHECK (naver_status IN ('waiting', 'running', 'done', 'failed')),
+     ADD COLUMN naver_attempts integer NOT NULL DEFAULT 0, ADD COLUMN naver_url text, ADD COLUMN naver_error text;
+   ALTER TABLE app.devices ADD COLUMN version integer NOT NULL DEFAULT 1, ADD COLUMN rules text;`,
 ];
 
 export async function openStore(db, { codeTtlMs, sessionTtlMs, inviteTtlMs, ownerCode }) {
@@ -131,26 +137,33 @@ export async function openStore(db, { codeTtlMs, sessionTtlMs, inviteTtlMs, owne
       }),
     disconnectDevice: (memberId) => db.query('DELETE FROM app.devices WHERE member_id = $1', [memberId]),
     device: (memberId, onlineWindowMs) =>
-      one(`SELECT name, coalesce(last_seen > now() - $2::float8 * interval '1 millisecond', false) AS online
-           FROM app.devices WHERE member_id = $1`, [memberId, onlineWindowMs]),
+      one(`SELECT name, coalesce(last_seen > now() - $2::float8 * interval '1 millisecond', false) AS online, rules,
+             last_seen IS NOT NULL AND version < $3 AS outdated
+           FROM app.devices WHERE member_id = $1`, [memberId, onlineWindowMs, CONNECTOR_VERSION]),
     checkIn: (token) => one('UPDATE app.devices SET last_seen = now() WHERE token_hash = $1 RETURNING member_id AS "memberId"', [hash(token)]),
 
     // PC는 한 번에 하나만 처리하므로, 새로 물어볼 때 남아 있는 '처리 중'은 도중에 끊긴 것이다.
-    startPoll: (token) =>
+    startPoll: (token, { version, rules }) =>
       db.tx(async (t) => {
         const pollId = newKey();
-        const [device] = await t.query('UPDATE app.devices SET last_seen = now(), poll_id = $2 WHERE token_hash = $1 RETURNING member_id AS "memberId"', [hash(token), pollId]);
+        const [device] = await t.query('UPDATE app.devices SET last_seen = now(), poll_id = $2, version = $3, rules = $4 WHERE token_hash = $1 RETURNING member_id AS "memberId"', [hash(token), pollId, version, rules]);
         if (!device) return null;
         await t.query(`UPDATE app.posts SET status = 'failed', error = 'PC 연결이 두 번 끊겨 끝내지 못했어요.'
                        WHERE member_id = $1 AND status = 'running' AND attempts >= $2`, [device.memberId, MAX_ATTEMPTS]);
         await t.query("UPDATE app.posts SET status = 'waiting' WHERE member_id = $1 AND status = 'running'", [device.memberId]);
-        return { memberId: device.memberId, pollId };
+        // 발행은 끊기기 직전에 이미 공개됐을 수 있으므로 저절로 다시 하지 않는다.
+        await t.query(`UPDATE app.posts SET naver_status = 'failed', naver_error = CASE WHEN naver_mode = 'publish'
+                         THEN 'PC 연결이 끊겨 발행됐는지 확인하지 못했어요. 네이버 블로그를 먼저 확인해 주세요.'
+                         ELSE 'PC 연결이 두 번 끊겨 임시저장하지 못했어요.' END
+                       WHERE member_id = $1 AND naver_status = 'running' AND (naver_mode = 'publish' OR naver_attempts >= $2)`, [device.memberId, MAX_ATTEMPTS]);
+        await t.query("UPDATE app.posts SET naver_status = 'waiting' WHERE member_id = $1 AND naver_status = 'running'", [device.memberId]);
+        return { memberId: device.memberId, pollId, canNaver: version >= CONNECTOR_VERSION };
       }),
     // connected: PC 연결이 살아 있는가, current: 이 PC가 더 새로 물어본 적이 없는가
-    async pollStatus({ memberId, pollId }) {
+    async pollStatus({ memberId, pollId, canNaver }) {
       const row = await one(
-        `SELECT d.poll_id = $2 AS current, EXISTS (SELECT 1 FROM app.posts p WHERE p.member_id = $1 AND p.status = 'waiting') AS "hasWork"
-         FROM app.devices d WHERE d.member_id = $1`, [memberId, pollId]);
+        `SELECT d.poll_id = $2 AS current, EXISTS (SELECT 1 FROM app.posts p WHERE p.member_id = $1 AND (p.status = 'waiting' OR ($3 AND p.naver_status = 'waiting'))) AS "hasWork"
+         FROM app.devices d WHERE d.member_id = $1`, [memberId, pollId, canNaver]);
       return { connected: Boolean(row), current: Boolean(row?.current), hasWork: Boolean(row?.hasWork) };
     },
     claimNextPost: ({ memberId, pollId }) =>
@@ -158,16 +171,32 @@ export async function openStore(db, { codeTtlMs, sessionTtlMs, inviteTtlMs, owne
            WHERE p.id = (SELECT w.id FROM app.posts w WHERE w.member_id = $1 AND w.status = 'waiting'
                            AND EXISTS (SELECT 1 FROM app.devices d WHERE d.member_id = $1 AND d.poll_id = $2)
                          ORDER BY w.sent_at, w.id LIMIT 1 FOR UPDATE SKIP LOCKED)
-           RETURNING p.id, p.topic, p.direction, p.mood, p.view_key AS "viewKey",
+           RETURNING p.id, p.topic, p.direction, p.mood, p.naver_mode AS naver, p.view_key AS "viewKey",
              (SELECT count(*)::int FROM app.photos f WHERE f.post_id = p.id) AS "photoCount"`, [memberId, pollId]),
+    claimNextNaver: ({ memberId, pollId, canNaver }) =>
+      canNaver ? one(`UPDATE app.posts p SET naver_status = 'running', naver_attempts = p.naver_attempts + 1
+           WHERE p.id = (SELECT w.id FROM app.posts w WHERE w.member_id = $1 AND w.naver_status = 'waiting'
+                           AND EXISTS (SELECT 1 FROM app.devices d WHERE d.member_id = $1 AND d.poll_id = $2)
+                         ORDER BY w.sent_at, w.id LIMIT 1 FOR UPDATE SKIP LOCKED)
+           RETURNING p.id, p.naver_mode AS mode, p.answer AS article, p.view_key AS "viewKey",
+             (SELECT count(*)::int FROM app.photos f WHERE f.post_id = p.id) AS "photoCount"`, [memberId, pollId]) : null,
+    finishNaver: (memberId, id, { url = null, error = null }) =>
+      one(`UPDATE app.posts SET naver_status = $3, naver_url = $4, naver_error = $5
+           WHERE id = $1 AND member_id = $2 AND naver_status = 'running' RETURNING id`, [id, memberId, error === null ? 'done' : 'failed', url, error]),
+    // 이미 네이버에 올린 글을 또 올려 같은 글이 두 개가 되지 않게 한다.
+    sendToNaver: (memberId, id, mode) =>
+      one(`UPDATE app.posts SET naver_mode = $3, naver_status = 'waiting', naver_attempts = 0, naver_url = NULL, naver_error = NULL
+           WHERE id = $1 AND member_id = $2 AND status = 'done' AND (naver_status IS NULL OR naver_status = 'failed') RETURNING id`, [id, memberId, mode]),
+
     finishPost: (memberId, id, { answer = null, error = null }) =>
-      one(`UPDATE app.posts SET status = $3, answer = $4, error = $5
+      one(`UPDATE app.posts SET status = $3, answer = $4, error = $5,
+             naver_status = CASE WHEN $3 = 'done' AND naver_mode IS NOT NULL THEN 'waiting' END
            WHERE id = $1 AND member_id = $2 AND status = 'running' RETURNING id`, [id, memberId, error === null ? 'done' : 'failed', answer, error]),
 
-    createPost: (memberId, { topic, direction, mood, feelings }) =>
+    createPost: (memberId, { topic, direction, mood, naver, feelings }) =>
       db.tx(async (t) => {
         await t.query("DELETE FROM app.posts WHERE member_id = $1 AND status = 'draft' AND created_at < now() - interval '1 day'", [memberId]);
-        const [{ id }] = await t.query('INSERT INTO app.posts (member_id, topic, direction, mood, view_key) VALUES ($1, $2, $3, $4, $5) RETURNING id', [memberId, topic, direction, mood, newKey()]);
+        const [{ id }] = await t.query('INSERT INTO app.posts (member_id, topic, direction, mood, naver_mode, view_key) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id', [memberId, topic, direction, mood, naver, newKey()]);
         for (const [i, feeling] of feelings.entries()) await t.query('INSERT INTO app.photos (post_id, position, feeling) VALUES ($1, $2, $3)', [id, i + 1, feeling]);
         return id;
       }),
@@ -187,6 +216,7 @@ export async function openStore(db, { codeTtlMs, sessionTtlMs, inviteTtlMs, owne
     deletePost: (memberId, id) => one('DELETE FROM app.posts WHERE id = $1 AND member_id = $2 RETURNING id', [id, memberId]),
     posts: (memberId) =>
       db.query(`SELECT p.id, p.topic, p.direction, p.mood, p.status, p.answer, p.error,
+                  CASE WHEN p.naver_status IS NOT NULL THEN json_build_object('mode', p.naver_mode, 'status', p.naver_status, 'url', p.naver_url, 'error', p.naver_error) END AS naver,
                   (extract(epoch FROM p.created_at) * 1000)::float8 AS "createdAt",
                   coalesce((SELECT json_agg(f.feeling ORDER BY f.position) FROM app.photos f WHERE f.post_id = p.id), '[]'::json) AS photos
                 FROM app.posts p WHERE p.member_id = $1 AND p.status <> 'draft' ORDER BY p.id DESC LIMIT 100`, [memberId]),
@@ -199,12 +229,12 @@ export async function openStore(db, { codeTtlMs, sessionTtlMs, inviteTtlMs, owne
     // 사진 페이지는 로그인하지 않은 어사이드가 연다. 추측할 수 없는 주소이고, 처리하는 동안에만 열린다.
     async viewPhotos(viewKey) {
       const rows = await db.query(`SELECT f.feeling FROM app.photos f JOIN app.posts p ON p.id = f.post_id
-                                   WHERE p.view_key = $1 AND p.status = 'running' ORDER BY f.position`, [viewKey]);
+                                   WHERE p.view_key = $1 AND 'running' IN (p.status, p.naver_status) ORDER BY f.position`, [viewKey]);
       return rows.map((row) => row.feeling);
     },
     async viewPhoto(viewKey, position) {
       const row = await one(`SELECT f.type, f.data FROM app.photos f JOIN app.posts p ON p.id = f.post_id
-                             WHERE p.view_key = $1 AND p.status = 'running' AND f.position = $2`, [viewKey, position]);
+                             WHERE p.view_key = $1 AND 'running' IN (p.status, p.naver_status) AND f.position = $2`, [viewKey, position]);
       return row && { type: row.type, data: Buffer.from(row.data) };
     },
   };

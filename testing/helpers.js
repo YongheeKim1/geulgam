@@ -57,7 +57,7 @@ export async function startSite(t, { keepData = false, port = 0, ip, ...options 
       await call(`/api/posts/${body.id}/send`, { body: {} });
       return body.id;
     };
-    const poll = async (token) => (await call('/api/device/poll', { body: {}, token })).body.job;
+    const poll = async (token, about = { version: 2 }) => (await call('/api/device/poll', { body: about, token })).body.job;
     const finish = (token, id, result) => call(`/api/device/jobs/${id}/result`, { body: result, token });
     return { call, enter, pair, state, send, poll, finish, session: () => session };
   };

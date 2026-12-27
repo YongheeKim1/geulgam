@@ -96,7 +96,8 @@ test('the PC shows online while it checks in and offline after it stops', async 
   assert.equal((await site.state()).device, null);
   const pc = await site.pair('거실 PC');
   await site.call('/api/device/heartbeat', { body: {}, token: pc });
-  assert.deepEqual((await site.state()).device, { name: '거실 PC', online: true });
+  const { name, online } = (await site.state()).device;
+  assert.deepEqual({ name, online }, { name: '거실 PC', online: true });
   await new Promise((r) => setTimeout(r, 500));
   assert.equal((await site.state()).device.online, false);
 });

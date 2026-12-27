@@ -9,5 +9,8 @@ if (args[0] === 'exec') {
   if (mode === 'timed_out') { reply({ outcome: 'timed_out' }); process.exitCode = 1; }
   else if (mode === 'failed') { reply({ outcome: 'failed', error: 'credits used up' }); process.exitCode = 1; }
   else if (mode === 'not_running') { console.error('cannot connect'); process.exitCode = 1; }
-  else reply({ answer: '어사이드의 답' });
+  else if (!args.at(-1).startsWith('네이버 블로그')) reply({ answer: '어사이드의 답' });
+  else if (mode === 'no_login') reply({ answer: '확인했어요.\n결과: 실패 네이버 로그인이 필요해요.' });
+  else if (mode === 'unclear') reply({ answer: '잘 모르겠어요.' });
+  else reply({ answer: '저장했어요.\n**결과: 완료 https://blog.naver.com/someone/123**' });
 }
