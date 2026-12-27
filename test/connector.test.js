@@ -98,6 +98,25 @@ test('Aside is told to publish only when that was chosen', async (t) => {
   assert.match(prompt, /바로 발행/);
 });
 
+test('a missed publish click may be repeated, but only after checking the post is not public', async (t) => {
+  const site = await startSite(t);
+  const pc = connect(t, { url: site.url, token: await site.pair() });
+  await site.send('카페', [], { naver: 'publish' });
+  await finishedNaver(site);
+  const prompt = pc.calls()[1].at(-1);
+  assert.doesNotMatch(prompt, /한 번만 누르세요/);
+  assert.match(prompt, /없을 때만 다시 누르세요/);
+  assert.match(prompt, /같은 제목의 글이 이미 공개되어 있으면/);
+});
+
+test('saving a draft says nothing about publishing again', async (t) => {
+  const site = await startSite(t);
+  const pc = connect(t, { url: site.url, token: await site.pair() });
+  await site.send('카페', [], { naver: 'draft' });
+  await finishedNaver(site);
+  assert.doesNotMatch(pc.calls()[1].at(-1), /다시 누르세요|이미 공개되어/);
+});
+
 test('the site shows why Naver did not work', async (t) => {
   const site = await startSite(t);
   connect(t, { url: site.url, token: await site.pair(), mode: 'no_login' });
