@@ -354,8 +354,22 @@ function drawNew() {
   h('div', { class: 'bottom' }, submit));
 
   drawShots();
-  show('writing', h('a', { class: 'back', href: '#/' }, '← 내 글'), h('h1', {}, '새 글감'), outdatedTip(), form);
+  show('writing', h('a', { class: 'back', href: '#/' }, '← 내 글'), h('h1', {}, '새 글감'), outdatedTip(), writingTips(), form);
 }
+
+/* 새 글감을 적기 전에 펼쳐 보는 작성 팁 */
+const WRITING_TIPS = [
+  ['직접 겪은 일을 적어요', '언제, 어디서, 무엇을 했는지.'],
+  ['검색할 때 칠 말을 넣어요', '"무엇에 대한 글" 칸에 적어요. 예: 원주 보릿고개 웨이팅, 이벤트 41 원인'],
+  ['결론을 먼저 알려 줘요', '좋았는지, 어떻게 해결했는지 한 줄로.'],
+  ['숫자를 적어요', '가격, 기다린 시간, 프로그램 버전. 어사이드가 확인하지 못한 사실은 글에서 빠지거나 [확인 필요]로 남아요.'],
+  ['아쉬운 점도 적어요', '불편했던 것, 해 봤는데 안 됐던 방법.'],
+  ['받은 게 있으면 꼭 알려요', '돈, 물건, 할인을 받았다면 글 앞부분에 #협찬 표시가 있어야 해요.'],
+  ['개인정보는 가려요', '사진과 화면 속 이름, 전화번호, 컴퓨터 이름.'],
+];
+const writingTips = () => h('details', { class: 'howto' },
+  h('summary', {}, '작성 팁 보기'),
+  h('ul', {}, WRITING_TIPS.map(([title, note]) => h('li', {}, h('strong', {}, title), h('span', { class: 'soft small' }, note)))));
 
 /* 초대: 주인에게만 보인다 */
 function invitePanel() {

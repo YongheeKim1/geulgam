@@ -133,6 +133,13 @@ legend { padding: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pair button { padding: 0 8px; }
 
+/* 작성 팁 */
+.howto { margin-top: 20px; border-radius: 12px; background: var(--sheet); }
+.howto summary { padding: 13px 16px; font-weight: 700; cursor: pointer; }
+.howto ul { margin: 0; padding: 0 16px 16px; list-style: none; }
+.howto li + li { margin-top: 12px; }
+.howto li > span { display: block; }
+
 /* 내 PC */
 .panel { padding: 20px 0; border-bottom: 1px solid var(--line); }
 .panel > * + * { margin-top: 12px; }
